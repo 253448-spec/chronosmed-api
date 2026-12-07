@@ -39,6 +39,7 @@ function mapPatientRecordDto(row) {
     trackSpo2: Boolean(row.track_spo2),
     trackWeight: Boolean(row.track_weight),
     nextAppointmentEpochMs: row.next_appointment_ms ? Number(row.next_appointment_ms) : null,
+    recipePhotoData: row.recipe_photo_data || null,
     latestValueLabel: row.latest_value_label
   };
 }
@@ -78,6 +79,7 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
     req.body.nextAppointmentEpochMs !== undefined && req.body.nextAppointmentEpochMs !== null
       ? Number(req.body.nextAppointmentEpochMs)
       : null;
+  const recipePhotoData = req.body.recipePhotoData ? String(req.body.recipePhotoData) : null;
 
   if (!patientName || !patientEmail.includes("@") || !condition || !medicationPlan) {
     return res.status(400).json({
@@ -91,9 +93,9 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       id, doctor_id, doctor_name, doctor_email, doctor_phone,
       patient_name, patient_email, condition, target_range, medication_plan,
       medication_name, dosage, schedule_label, track_glucose, track_blood_pressure,
-      track_heart_rate, track_spo2, track_weight, next_appointment_ms,
+      track_heart_rate, track_spo2, track_weight, next_appointment_ms, recipe_photo_data,
       latest_value_label, updated_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       req.user.id,
@@ -114,10 +116,18 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       trackSpo2,
       trackWeight,
       nextAppointmentMs,
+      recipePhotoData,
       "Sin mediciones recientes",
       Date.now()
     ]
   );
+
+  if (recipePhotoData) {
+    runWrite(
+      "INSERT INTO recipe_history (id, patient_record_id, photo_data, medication_summary, created_at_ms) VALUES (?, ?, ?, ?, ?)",
+      [`rcp_${crypto.randomUUID().slice(0, 8)}`, id, recipePhotoData, medicationPlan, Date.now()]
+    );
+  }
 
   const patientUser = queryOne("SELECT id FROM users WHERE email = ? AND role = 'PACIENTE'", [patientEmail]);
   if (patientUser) {
@@ -162,13 +172,17 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
     req.body.nextAppointmentEpochMs !== undefined
       ? (req.body.nextAppointmentEpochMs !== null ? Number(req.body.nextAppointmentEpochMs) : null)
       : existing.next_appointment_ms;
+  const recipePhotoData =
+    req.body.recipePhotoData !== undefined
+      ? (req.body.recipePhotoData ? String(req.body.recipePhotoData) : null)
+      : existing.recipe_photo_data;
 
   runWrite(
     `UPDATE patient_records
      SET patient_name = ?, patient_email = ?, condition = ?, target_range = ?,
          medication_plan = ?, medication_name = ?, track_glucose = ?,
          track_blood_pressure = ?, track_heart_rate = ?, track_spo2 = ?, track_weight = ?,
-         next_appointment_ms = ?, updated_at_ms = ?
+         next_appointment_ms = ?, recipe_photo_data = ?, updated_at_ms = ?
      WHERE id = ? AND doctor_id = ?`,
     [
       patientName,
@@ -183,11 +197,19 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
       trackSpo2,
       trackWeight,
       nextAppointmentMs,
+      recipePhotoData,
       Date.now(),
       recordId,
       req.user.id
     ]
   );
+
+  if (req.body.recipePhotoData) {
+    runWrite(
+      "INSERT INTO recipe_history (id, patient_record_id, photo_data, medication_summary, created_at_ms) VALUES (?, ?, ?, ?, ?)",
+      [`rcp_${crypto.randomUUID().slice(0, 8)}`, recordId, String(req.body.recipePhotoData), medicationPlan, Date.now()]
+    );
+  }
 
   const patientUser = queryOne("SELECT id FROM users WHERE email = ? AND role = 'PACIENTE'", [patientEmail]);
   if (patientUser) {
@@ -259,19 +281,167 @@ router.get("/patients/:id/evolution", requireAuth, requireRole("DOCTOR"), (req, 
     takenAtEpochMs: Number(row.taken_at_ms) || 0
   }));
 
+  const recipeRows = queryAll(
+    "SELECT * FROM recipe_history WHERE patient_record_id = ? ORDER BY created_at_ms DESC",
+    [record.id]
+  );
+  const recipes = recipeRows.map((row) => ({
+    id: row.id,
+    photoData: row.photo_data,
+    medicationSummary: row.medication_summary || "",
+    createdAtEpochMs: Number(row.created_at_ms) || 0
+  }));
+
   if (entries.length <= 2) {
-    return res.status(200).json({ current: entries, previous: [], medicationLogs });
+    return res.status(200).json({ current: entries, previous: [], medicationLogs, recipes });
   }
 
   const splitIndex = Math.floor(entries.length / 2);
   return res.status(200).json({
     previous: entries.slice(0, splitIndex),
     current: entries.slice(splitIndex),
-    medicationLogs
+    medicationLogs,
+    recipes
+  });
+});
+
+router.post("/patients/records/:id/share", requireAuth, requireRole("DOCTOR"), async (req, res) => {
+  const recordId = req.params.id;
+  const targetDoctorEmail = String(req.body.targetDoctorEmail || "").trim().toLowerCase();
+  if (!targetDoctorEmail.includes("@")) {
+    return res.status(400).json({ message: "Correo del médico destino inválido.", code: "INVALID_EMAIL" });
+  }
+
+  const record = queryOne(
+    "SELECT * FROM patient_records WHERE id = ? AND doctor_id = ?",
+    [recordId, req.user.id]
+  );
+  if (!record) {
+    return res.status(404).json({ message: "Expediente no encontrado.", code: "RECORD_NOT_FOUND" });
+  }
+
+  const targetDoctor = queryOne(
+    "SELECT id, full_name, email FROM users WHERE email = ? AND role = 'DOCTOR'",
+    [targetDoctorEmail]
+  );
+  if (!targetDoctor) {
+    return res.status(404).json({ message: "Médico destino no encontrado.", code: "DOCTOR_NOT_FOUND" });
+  }
+
+  const shareId = `shr_${crypto.randomUUID().slice(0, 8)}`;
+  runWrite(
+    `INSERT INTO share_requests (
+      id, patient_record_id, patient_email, owner_doctor_id, owner_doctor_name,
+      target_doctor_id, target_doctor_name, target_doctor_email, status, created_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)`,
+    [
+      shareId,
+      recordId,
+      record.patient_email,
+      req.user.id,
+      req.user.fullName,
+      targetDoctor.id,
+      targetDoctor.full_name,
+      targetDoctor.email,
+      Date.now()
+    ]
+  );
+
+  const patientUser = queryOne("SELECT id FROM users WHERE email = ? AND role = 'PACIENTE'", [record.patient_email]);
+  if (patientUser) {
+    await sendPushToUser(
+      patientUser.id,
+      "Solicitud para compartir expediente",
+      `${req.user.fullName} solicita tu autorización para compartir tu expediente con ${targetDoctor.full_name}.`,
+      { screen: "patient_plan", recordId }
+    );
+  }
+
+  return res.status(201).json({
+    ok: true,
+    id: shareId,
+    status: "PENDING",
+    message: "Solicitud enviada al paciente para su autorización."
   });
 });
 
 // ==================== PACIENTE (PROCESO 2) ====================
+
+router.get("/patients/my-share-requests", requireAuth, requireRole("PACIENTE"), (req, res) => {
+  const rows = queryAll(
+    "SELECT * FROM share_requests WHERE patient_email = ? AND status = 'PENDING' ORDER BY created_at_ms DESC",
+    [req.user.email]
+  );
+  return res.status(200).json(
+    rows.map((row) => ({
+      id: row.id,
+      patientRecordId: row.patient_record_id,
+      ownerDoctorName: row.owner_doctor_name,
+      targetDoctorName: row.target_doctor_name,
+      targetDoctorEmail: row.target_doctor_email,
+      status: row.status,
+      createdAtEpochMs: Number(row.created_at_ms) || 0
+    }))
+  );
+});
+
+router.post("/patients/my-share-requests/:shareId/respond", requireAuth, requireRole("PACIENTE"), (req, res) => {
+  const shareId = req.params.shareId;
+  const accept = Boolean(req.body.accept);
+  const shareRow = queryOne(
+    "SELECT * FROM share_requests WHERE id = ? AND patient_email = ?",
+    [shareId, req.user.email]
+  );
+  if (!shareRow) {
+    return res.status(404).json({ message: "Solicitud no encontrada.", code: "SHARE_NOT_FOUND" });
+  }
+
+  const newStatus = accept ? "ACCEPTED" : "REJECTED";
+  runWrite("UPDATE share_requests SET status = ? WHERE id = ?", [newStatus, shareId]);
+
+  if (accept) {
+    const sourceRecord = queryOne("SELECT * FROM patient_records WHERE id = ?", [shareRow.patient_record_id]);
+    if (sourceRecord) {
+      const sharedId = `rec_shr_${crypto.randomUUID().slice(0, 8)}`;
+      runWrite(
+        `INSERT OR REPLACE INTO patient_records (
+          id, doctor_id, doctor_name, doctor_email, doctor_phone, doctor_specialty,
+          patient_name, patient_email, condition, target_range, medication_plan,
+          medication_name, dosage, schedule_label, track_glucose, track_blood_pressure,
+          track_heart_rate, track_spo2, track_weight, next_appointment_ms, recipe_photo_data,
+          latest_value_label, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sharedId,
+          shareRow.target_doctor_id,
+          shareRow.target_doctor_name,
+          shareRow.target_doctor_email,
+          sourceRecord.doctor_phone,
+          sourceRecord.doctor_specialty || "Medicina General",
+          sourceRecord.patient_name,
+          sourceRecord.patient_email,
+          sourceRecord.condition,
+          sourceRecord.target_range,
+          sourceRecord.medication_plan,
+          sourceRecord.medication_name,
+          sourceRecord.dosage,
+          sourceRecord.schedule_label,
+          sourceRecord.track_glucose,
+          sourceRecord.track_blood_pressure,
+          sourceRecord.track_heart_rate,
+          sourceRecord.track_spo2,
+          sourceRecord.track_weight,
+          sourceRecord.next_appointment_ms,
+          sourceRecord.recipe_photo_data,
+          sourceRecord.latest_value_label,
+          Date.now()
+        ]
+      );
+    }
+  }
+
+  return res.status(200).json({ ok: true, id: shareId, status: newStatus });
+});
 
 router.get("/patients/my-record", requireAuth, requireRole("PACIENTE"), (req, res) => {
   const row = queryOne(
@@ -301,6 +471,7 @@ router.get("/patients/my-record", requireAuth, requireRole("PACIENTE"), (req, re
     trackSpo2: Boolean(row.track_spo2),
     trackWeight: Boolean(row.track_weight),
     nextAppointmentEpochMs: row.next_appointment_ms ? Number(row.next_appointment_ms) : null,
+    recipePhotoData: row.recipe_photo_data || null,
     doctorName: row.doctor_name,
     doctorSpecialty: row.doctor_specialty || "Medicina General",
     doctorPhone: row.doctor_phone,

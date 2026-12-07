@@ -65,6 +65,7 @@ async function initDatabase() {
       track_spo2 INTEGER NOT NULL DEFAULT 0,
       track_weight INTEGER NOT NULL DEFAULT 0,
       next_appointment_ms INTEGER,
+      recipe_photo_data TEXT,
       latest_value_label TEXT NOT NULL DEFAULT 'Sin mediciones recientes',
       updated_at_ms INTEGER NOT NULL
     );
@@ -103,6 +104,27 @@ async function initDatabase() {
       message TEXT NOT NULL,
       created_at_ms INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS recipe_history (
+      id TEXT PRIMARY KEY,
+      patient_record_id TEXT NOT NULL,
+      photo_data TEXT NOT NULL,
+      medication_summary TEXT NOT NULL DEFAULT '',
+      created_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS share_requests (
+      id TEXT PRIMARY KEY,
+      patient_record_id TEXT NOT NULL,
+      patient_email TEXT NOT NULL,
+      owner_doctor_id TEXT NOT NULL,
+      owner_doctor_name TEXT NOT NULL,
+      target_doctor_id TEXT NOT NULL,
+      target_doctor_name TEXT NOT NULL,
+      target_doctor_email TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      created_at_ms INTEGER NOT NULL
+    );
   `);
 
   const safeAlters = [
@@ -111,6 +133,7 @@ async function initDatabase() {
     "ALTER TABLE patient_records ADD COLUMN track_weight INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE patient_records ADD COLUMN next_appointment_ms INTEGER",
     "ALTER TABLE patient_records ADD COLUMN doctor_specialty TEXT NOT NULL DEFAULT 'Medicina General'",
+    "ALTER TABLE patient_records ADD COLUMN recipe_photo_data TEXT",
     "ALTER TABLE measurements ADD COLUMN heart_rate_bpm INTEGER",
     "ALTER TABLE measurements ADD COLUMN spo2_percent INTEGER",
     "ALTER TABLE measurements ADD COLUMN weight_kg REAL"
