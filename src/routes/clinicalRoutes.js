@@ -302,6 +302,7 @@ router.get("/patients/my-record", requireAuth, requireRole("PACIENTE"), (req, re
     trackWeight: Boolean(row.track_weight),
     nextAppointmentEpochMs: row.next_appointment_ms ? Number(row.next_appointment_ms) : null,
     doctorName: row.doctor_name,
+    doctorSpecialty: row.doctor_specialty || "Medicina General",
     doctorPhone: row.doctor_phone,
     doctorEmail: row.doctor_email
   });

@@ -50,6 +50,7 @@ async function initDatabase() {
       doctor_name TEXT NOT NULL,
       doctor_email TEXT NOT NULL,
       doctor_phone TEXT NOT NULL DEFAULT '+529611234567',
+      doctor_specialty TEXT NOT NULL DEFAULT 'Medicina General',
       patient_name TEXT NOT NULL,
       patient_email TEXT NOT NULL,
       condition TEXT NOT NULL,
@@ -109,6 +110,7 @@ async function initDatabase() {
     "ALTER TABLE patient_records ADD COLUMN track_spo2 INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE patient_records ADD COLUMN track_weight INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE patient_records ADD COLUMN next_appointment_ms INTEGER",
+    "ALTER TABLE patient_records ADD COLUMN doctor_specialty TEXT NOT NULL DEFAULT 'Medicina General'",
     "ALTER TABLE measurements ADD COLUMN heart_rate_bpm INTEGER",
     "ALTER TABLE measurements ADD COLUMN spo2_percent INTEGER",
     "ALTER TABLE measurements ADD COLUMN weight_kg REAL"
