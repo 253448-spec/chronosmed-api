@@ -38,6 +38,7 @@ function mapPatientRecordDto(row) {
     trackHeartRate: Boolean(row.track_heart_rate),
     trackSpo2: Boolean(row.track_spo2),
     trackWeight: Boolean(row.track_weight),
+    nextAppointmentEpochMs: row.next_appointment_ms ? Number(row.next_appointment_ms) : null,
     latestValueLabel: row.latest_value_label
   };
 }
@@ -73,6 +74,10 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
   const trackHeartRate = req.body.trackHeartRate ? 1 : 0;
   const trackSpo2 = req.body.trackSpo2 ? 1 : 0;
   const trackWeight = req.body.trackWeight ? 1 : 0;
+  const nextAppointmentMs =
+    req.body.nextAppointmentEpochMs !== undefined && req.body.nextAppointmentEpochMs !== null
+      ? Number(req.body.nextAppointmentEpochMs)
+      : null;
 
   if (!patientName || !patientEmail.includes("@") || !condition || !medicationPlan) {
     return res.status(400).json({
@@ -86,9 +91,9 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       id, doctor_id, doctor_name, doctor_email, doctor_phone,
       patient_name, patient_email, condition, target_range, medication_plan,
       medication_name, dosage, schedule_label, track_glucose, track_blood_pressure,
-      track_heart_rate, track_spo2, track_weight,
+      track_heart_rate, track_spo2, track_weight, next_appointment_ms,
       latest_value_label, updated_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       req.user.id,
@@ -108,6 +113,7 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       trackHeartRate,
       trackSpo2,
       trackWeight,
+      nextAppointmentMs,
       "Sin mediciones recientes",
       Date.now()
     ]
@@ -152,13 +158,17 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
     req.body.trackSpo2 !== undefined ? (req.body.trackSpo2 ? 1 : 0) : existing.track_spo2;
   const trackWeight =
     req.body.trackWeight !== undefined ? (req.body.trackWeight ? 1 : 0) : existing.track_weight;
+  const nextAppointmentMs =
+    req.body.nextAppointmentEpochMs !== undefined
+      ? (req.body.nextAppointmentEpochMs !== null ? Number(req.body.nextAppointmentEpochMs) : null)
+      : existing.next_appointment_ms;
 
   runWrite(
     `UPDATE patient_records
      SET patient_name = ?, patient_email = ?, condition = ?, target_range = ?,
          medication_plan = ?, medication_name = ?, track_glucose = ?,
          track_blood_pressure = ?, track_heart_rate = ?, track_spo2 = ?, track_weight = ?,
-         updated_at_ms = ?
+         next_appointment_ms = ?, updated_at_ms = ?
      WHERE id = ? AND doctor_id = ?`,
     [
       patientName,
@@ -172,6 +182,7 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
       trackHeartRate,
       trackSpo2,
       trackWeight,
+      nextAppointmentMs,
       Date.now(),
       recordId,
       req.user.id
@@ -235,14 +246,28 @@ router.get("/patients/:id/evolution", requireAuth, requireRole("DOCTOR"), (req, 
     };
   });
 
+  const medLogRows = queryAll(
+    "SELECT * FROM medication_logs WHERE patient_email = ? ORDER BY taken_at_ms DESC",
+    [record.patient_email]
+  );
+  const medicationLogs = medLogRows.map((row) => ({
+    id: row.id,
+    medicationName: row.medication_name,
+    dosage: row.dosage || "",
+    note: row.note || "",
+    photoPath: row.photo_path || "",
+    takenAtEpochMs: Number(row.taken_at_ms) || 0
+  }));
+
   if (entries.length <= 2) {
-    return res.status(200).json({ current: entries, previous: [] });
+    return res.status(200).json({ current: entries, previous: [], medicationLogs });
   }
 
   const splitIndex = Math.floor(entries.length / 2);
   return res.status(200).json({
     previous: entries.slice(0, splitIndex),
-    current: entries.slice(splitIndex)
+    current: entries.slice(splitIndex),
+    medicationLogs
   });
 });
 
@@ -275,6 +300,7 @@ router.get("/patients/my-record", requireAuth, requireRole("PACIENTE"), (req, re
     trackHeartRate: Boolean(row.track_heart_rate),
     trackSpo2: Boolean(row.track_spo2),
     trackWeight: Boolean(row.track_weight),
+    nextAppointmentEpochMs: row.next_appointment_ms ? Number(row.next_appointment_ms) : null,
     doctorName: row.doctor_name,
     doctorPhone: row.doctor_phone,
     doctorEmail: row.doctor_email

@@ -63,6 +63,7 @@ async function initDatabase() {
       track_heart_rate INTEGER NOT NULL DEFAULT 0,
       track_spo2 INTEGER NOT NULL DEFAULT 0,
       track_weight INTEGER NOT NULL DEFAULT 0,
+      next_appointment_ms INTEGER,
       latest_value_label TEXT NOT NULL DEFAULT 'Sin mediciones recientes',
       updated_at_ms INTEGER NOT NULL
     );
@@ -107,6 +108,7 @@ async function initDatabase() {
     "ALTER TABLE patient_records ADD COLUMN track_heart_rate INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE patient_records ADD COLUMN track_spo2 INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE patient_records ADD COLUMN track_weight INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE patient_records ADD COLUMN next_appointment_ms INTEGER",
     "ALTER TABLE measurements ADD COLUMN heart_rate_bpm INTEGER",
     "ALTER TABLE measurements ADD COLUMN spo2_percent INTEGER",
     "ALTER TABLE measurements ADD COLUMN weight_kg REAL"
