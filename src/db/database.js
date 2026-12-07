@@ -60,6 +60,9 @@ async function initDatabase() {
       schedule_label TEXT NOT NULL DEFAULT '',
       track_glucose INTEGER NOT NULL DEFAULT 1,
       track_blood_pressure INTEGER NOT NULL DEFAULT 1,
+      track_heart_rate INTEGER NOT NULL DEFAULT 0,
+      track_spo2 INTEGER NOT NULL DEFAULT 0,
+      track_weight INTEGER NOT NULL DEFAULT 0,
       latest_value_label TEXT NOT NULL DEFAULT 'Sin mediciones recientes',
       updated_at_ms INTEGER NOT NULL
     );
@@ -72,6 +75,9 @@ async function initDatabase() {
       glucose_mg_dl REAL,
       systolic_mm_hg INTEGER,
       diastolic_mm_hg INTEGER,
+      heart_rate_bpm INTEGER,
+      spo2_percent INTEGER,
+      weight_kg REAL,
       note TEXT NOT NULL DEFAULT '',
       recorded_at_ms INTEGER NOT NULL
     );
@@ -96,6 +102,22 @@ async function initDatabase() {
       created_at_ms INTEGER NOT NULL
     );
   `);
+
+  const safeAlters = [
+    "ALTER TABLE patient_records ADD COLUMN track_heart_rate INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE patient_records ADD COLUMN track_spo2 INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE patient_records ADD COLUMN track_weight INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE measurements ADD COLUMN heart_rate_bpm INTEGER",
+    "ALTER TABLE measurements ADD COLUMN spo2_percent INTEGER",
+    "ALTER TABLE measurements ADD COLUMN weight_kg REAL"
+  ];
+  for (const sql of safeAlters) {
+    try {
+      db.run(sql);
+    } catch (_) {
+      // Column already exists
+    }
+  }
 
   persistDatabase();
   return db;

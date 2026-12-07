@@ -35,6 +35,9 @@ function mapPatientRecordDto(row) {
     medicationPlan: row.medication_plan,
     trackGlucose: Boolean(row.track_glucose),
     trackBloodPressure: Boolean(row.track_blood_pressure),
+    trackHeartRate: Boolean(row.track_heart_rate),
+    trackSpo2: Boolean(row.track_spo2),
+    trackWeight: Boolean(row.track_weight),
     latestValueLabel: row.latest_value_label
   };
 }
@@ -67,6 +70,9 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
   const medicationPlan = String(req.body.medicationPlan || "").trim();
   const trackGlucose = req.body.trackGlucose !== false ? 1 : 0;
   const trackBloodPressure = req.body.trackBloodPressure !== false ? 1 : 0;
+  const trackHeartRate = req.body.trackHeartRate ? 1 : 0;
+  const trackSpo2 = req.body.trackSpo2 ? 1 : 0;
+  const trackWeight = req.body.trackWeight ? 1 : 0;
 
   if (!patientName || !patientEmail.includes("@") || !condition || !medicationPlan) {
     return res.status(400).json({
@@ -80,8 +86,9 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       id, doctor_id, doctor_name, doctor_email, doctor_phone,
       patient_name, patient_email, condition, target_range, medication_plan,
       medication_name, dosage, schedule_label, track_glucose, track_blood_pressure,
+      track_heart_rate, track_spo2, track_weight,
       latest_value_label, updated_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       req.user.id,
@@ -98,6 +105,9 @@ router.post("/patients/records", requireAuth, requireRole("DOCTOR"), async (req,
       "Según indicación médica",
       trackGlucose,
       trackBloodPressure,
+      trackHeartRate,
+      trackSpo2,
+      trackWeight,
       "Sin mediciones recientes",
       Date.now()
     ]
@@ -136,12 +146,19 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
   const trackGlucose = req.body.trackGlucose !== undefined ? (req.body.trackGlucose ? 1 : 0) : existing.track_glucose;
   const trackBloodPressure =
     req.body.trackBloodPressure !== undefined ? (req.body.trackBloodPressure ? 1 : 0) : existing.track_blood_pressure;
+  const trackHeartRate =
+    req.body.trackHeartRate !== undefined ? (req.body.trackHeartRate ? 1 : 0) : existing.track_heart_rate;
+  const trackSpo2 =
+    req.body.trackSpo2 !== undefined ? (req.body.trackSpo2 ? 1 : 0) : existing.track_spo2;
+  const trackWeight =
+    req.body.trackWeight !== undefined ? (req.body.trackWeight ? 1 : 0) : existing.track_weight;
 
   runWrite(
     `UPDATE patient_records
      SET patient_name = ?, patient_email = ?, condition = ?, target_range = ?,
          medication_plan = ?, medication_name = ?, track_glucose = ?,
-         track_blood_pressure = ?, updated_at_ms = ?
+         track_blood_pressure = ?, track_heart_rate = ?, track_spo2 = ?, track_weight = ?,
+         updated_at_ms = ?
      WHERE id = ? AND doctor_id = ?`,
     [
       patientName,
@@ -152,6 +169,9 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
       medicationPlan.split("·")[0].trim(),
       trackGlucose,
       trackBloodPressure,
+      trackHeartRate,
+      trackSpo2,
+      trackWeight,
       Date.now(),
       recordId,
       req.user.id
@@ -188,9 +208,24 @@ router.get("/patients/:id/evolution", requireAuth, requireRole("DOCTOR"), (req, 
   );
 
   const entries = rows.map((row) => {
-    const isGlucose = row.measurement_type === "GLUCOSE" || row.glucose_mg_dl !== null;
-    const value = isGlucose ? Number(row.glucose_mg_dl || 0) : Number(row.systolic_mm_hg || 0);
-    const unit = isGlucose ? "mg/dL" : "mmHg";
+    let value = 0;
+    let unit = "mg/dL";
+    if (row.measurement_type === "GLUCOSE" || row.glucose_mg_dl !== null) {
+      value = Number(row.glucose_mg_dl || 0);
+      unit = "mg/dL";
+    } else if (row.measurement_type === "HEART_RATE" || row.heart_rate_bpm !== null) {
+      value = Number(row.heart_rate_bpm || 0);
+      unit = "lpm";
+    } else if (row.measurement_type === "SPO2" || row.spo2_percent !== null) {
+      value = Number(row.spo2_percent || 0);
+      unit = "%";
+    } else if (row.measurement_type === "WEIGHT" || row.weight_kg !== null) {
+      value = Number(row.weight_kg || 0);
+      unit = "kg";
+    } else {
+      value = Number(row.systolic_mm_hg || 0);
+      unit = "mmHg";
+    }
     return {
       id: row.id,
       value,
@@ -237,6 +272,9 @@ router.get("/patients/my-record", requireAuth, requireRole("PACIENTE"), (req, re
     scheduleLabel: row.schedule_label || "Según indicación médica",
     trackGlucose: Boolean(row.track_glucose),
     trackBloodPressure: Boolean(row.track_blood_pressure),
+    trackHeartRate: Boolean(row.track_heart_rate),
+    trackSpo2: Boolean(row.track_spo2),
+    trackWeight: Boolean(row.track_weight),
     doctorName: row.doctor_name,
     doctorPhone: row.doctor_phone,
     doctorEmail: row.doctor_email
@@ -249,6 +287,9 @@ router.post("/measurements", requireAuth, requireRole("PACIENTE"), async (req, r
   const glucoseMgDl = req.body.glucoseMgDl !== undefined && req.body.glucoseMgDl !== null ? Number(req.body.glucoseMgDl) : null;
   const systolicMmHg = req.body.systolicMmHg !== undefined && req.body.systolicMmHg !== null ? Number(req.body.systolicMmHg) : null;
   const diastolicMmHg = req.body.diastolicMmHg !== undefined && req.body.diastolicMmHg !== null ? Number(req.body.diastolicMmHg) : null;
+  const heartRateBpm = req.body.heartRateBpm !== undefined && req.body.heartRateBpm !== null ? Number(req.body.heartRateBpm) : null;
+  const spo2Percent = req.body.spo2Percent !== undefined && req.body.spo2Percent !== null ? Number(req.body.spo2Percent) : null;
+  const weightKg = req.body.weightKg !== undefined && req.body.weightKg !== null ? Number(req.body.weightKg) : null;
   const note = String(req.body.note || "").trim();
   const recordedAtMs = Number(req.body.recordedAtEpochMs) || Date.now();
 
@@ -260,8 +301,9 @@ router.post("/measurements", requireAuth, requireRole("PACIENTE"), async (req, r
   runWrite(
     `INSERT OR REPLACE INTO measurements (
       id, patient_email, patient_record_id, measurement_type,
-      glucose_mg_dl, systolic_mm_hg, diastolic_mm_hg, note, recorded_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      glucose_mg_dl, systolic_mm_hg, diastolic_mm_hg,
+      heart_rate_bpm, spo2_percent, weight_kg, note, recorded_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       req.user.email,
@@ -270,6 +312,9 @@ router.post("/measurements", requireAuth, requireRole("PACIENTE"), async (req, r
       glucoseMgDl,
       systolicMmHg,
       diastolicMmHg,
+      heartRateBpm,
+      spo2Percent,
+      weightKg,
       note,
       recordedAtMs
     ]
@@ -279,7 +324,13 @@ router.post("/measurements", requireAuth, requireRole("PACIENTE"), async (req, r
     const label =
       glucoseMgDl !== null
         ? `Última glucosa: ${glucoseMgDl} mg/dL`
-        : `Última presión: ${systolicMmHg}/${diastolicMmHg} mmHg`;
+        : heartRateBpm !== null
+          ? `Última frec. cardíaca: ${heartRateBpm} lpm`
+          : spo2Percent !== null
+            ? `Última SpO₂: ${spo2Percent}%`
+            : weightKg !== null
+              ? `Último peso: ${weightKg} kg`
+              : `Última presión: ${systolicMmHg}/${diastolicMmHg} mmHg`;
 
     runWrite(
       "UPDATE patient_records SET latest_value_label = ?, updated_at_ms = ? WHERE id = ?",
@@ -290,8 +341,10 @@ router.post("/measurements", requireAuth, requireRole("PACIENTE"), async (req, r
     const outOfRangeBp =
       (systolicMmHg !== null && (systolicMmHg > 130 || systolicMmHg < 90)) ||
       (diastolicMmHg !== null && (diastolicMmHg > 85 || diastolicMmHg < 60));
+    const outOfRangeHr = heartRateBpm !== null && (heartRateBpm > 120 || heartRateBpm < 50);
+    const outOfRangeSpo2 = spo2Percent !== null && spo2Percent < 90;
 
-    if (outOfRangeGlucose || outOfRangeBp) {
+    if (outOfRangeGlucose || outOfRangeBp || outOfRangeHr || outOfRangeSpo2) {
       await sendPushToUser(
         linkedRecord.doctor_id,
         "Alerta clínica fuera de meta",
