@@ -204,7 +204,7 @@ router.put("/patients/records/:id", requireAuth, requireRole("DOCTOR"), async (r
     ]
   );
 
-  if (req.body.recipePhotoData) {
+  if (req.body.recipePhotoData && String(req.body.recipePhotoData) !== String(existing.recipe_photo_data || "")) {
     runWrite(
       "INSERT INTO recipe_history (id, patient_record_id, photo_data, medication_summary, created_at_ms) VALUES (?, ?, ?, ?, ?)",
       [`rcp_${crypto.randomUUID().slice(0, 8)}`, recordId, String(req.body.recipePhotoData), medicationPlan, Date.now()]
