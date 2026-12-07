@@ -1,0 +1,133 @@
+const fs = require("fs");
+const path = require("path");
+const initSqlJs = require("sql.js");
+
+const DATA_DIR = path.join(__dirname, "..", "..", "data");
+const DB_FILE = path.join(DATA_DIR, "chronosmed.sqlite");
+
+let db = null;
+
+function persistDatabase() {
+  if (!db) return;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const binary = db.export();
+  fs.writeFileSync(DB_FILE, Buffer.from(binary));
+}
+
+async function initDatabase() {
+  if (db) return db;
+  const SQL = await initSqlJs();
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  if (fs.existsSync(DB_FILE)) {
+    const fileBuffer = fs.readFileSync(DB_FILE);
+    db = new SQL.Database(fileBuffer);
+  } else {
+    db = new SQL.Database();
+  }
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('DOCTOR', 'PACIENTE')),
+      created_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS devices (
+      user_id TEXT NOT NULL,
+      fcm_token TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'ANDROID',
+      updated_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (user_id, fcm_token)
+    );
+
+    CREATE TABLE IF NOT EXISTS patient_records (
+      id TEXT PRIMARY KEY,
+      doctor_id TEXT NOT NULL,
+      doctor_name TEXT NOT NULL,
+      doctor_email TEXT NOT NULL,
+      doctor_phone TEXT NOT NULL DEFAULT '+529611234567',
+      patient_name TEXT NOT NULL,
+      patient_email TEXT NOT NULL,
+      condition TEXT NOT NULL,
+      target_range TEXT NOT NULL,
+      medication_plan TEXT NOT NULL,
+      medication_name TEXT NOT NULL DEFAULT '',
+      dosage TEXT NOT NULL DEFAULT '',
+      schedule_label TEXT NOT NULL DEFAULT '',
+      track_glucose INTEGER NOT NULL DEFAULT 1,
+      track_blood_pressure INTEGER NOT NULL DEFAULT 1,
+      latest_value_label TEXT NOT NULL DEFAULT 'Sin mediciones recientes',
+      updated_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS measurements (
+      id TEXT PRIMARY KEY,
+      patient_email TEXT NOT NULL,
+      patient_record_id TEXT,
+      measurement_type TEXT NOT NULL,
+      glucose_mg_dl REAL,
+      systolic_mm_hg INTEGER,
+      diastolic_mm_hg INTEGER,
+      note TEXT NOT NULL DEFAULT '',
+      recorded_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medication_logs (
+      id TEXT PRIMARY KEY,
+      patient_email TEXT NOT NULL,
+      medication_name TEXT NOT NULL,
+      dosage TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      photo_path TEXT NOT NULL,
+      taken_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS contact_messages (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_email TEXT NOT NULL,
+      user_role TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL
+    );
+  `);
+
+  persistDatabase();
+  return db;
+}
+
+function queryAll(sql, params = []) {
+  const stmt = db.prepare(sql);
+  stmt.bind(params);
+  const rows = [];
+  while (stmt.step()) {
+    rows.push(stmt.getAsObject());
+  }
+  stmt.free();
+  return rows;
+}
+
+function queryOne(sql, params = []) {
+  const rows = queryAll(sql, params);
+  return rows.length > 0 ? rows[0] : null;
+}
+
+function runWrite(sql, params = []) {
+  const stmt = db.prepare(sql);
+  stmt.bind(params);
+  stmt.step();
+  stmt.free();
+  persistDatabase();
+}
+
+module.exports = {
+  initDatabase,
+  queryAll,
+  queryOne,
+  runWrite
+};
